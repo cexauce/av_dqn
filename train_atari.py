@@ -1,7 +1,8 @@
 # Inspired from https://github.com/raillab/dqn
 import random
 import numpy as np
-import gym
+import gymnasium as gym
+import ale_py
 
 from dqn.agent import DQNAgent
 from dqn.replay_buffer import ReplayBuffer
@@ -14,6 +15,14 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description='DQN Atari')
     parser.add_argument('--load-checkpoint-file', type=str, default=None, 
                         help='Where checkpoint file should be loaded from (usually results/checkpoint.pth)')
+    parser.add_argument('--env', type=str, default="PongNoFrameskip-v4",
+                        help='Atari environment id (must be a NoFrameskip variant)')
+    parser.add_argument('--num-steps', type=int, default=int(1e6),
+                        help='Total number of environment steps')
+    parser.add_argument('--visual-action', type=int, default=None, choices=range(5),
+                        help='Force a fixed visual action (0=L 1=R 2=U 3=D 4=stand still) instead of the learned one')
+    parser.add_argument('--no-video', action='store_true',
+                        help='Disable recording a video every 50 episodes')
 
     args = parser.parse_args()
  # If you have a checkpoint file, spend less time exploring
@@ -25,12 +34,12 @@ if __name__ == '__main__':
     
     hyper_params = {
         "seed": 42,  # which seed to use
-        "env": "PongNoFrameskip-v4",  # name of the game
+        "env": args.env,  # name of the game
         "replay-buffer-size": int(5e3),  # replay buffer size
         "learning-rate": 1e-4,  # learning rate for Adam optimizer
         "discount-factor": 0.99,  # discount factor
         "dqn_type":"nature", # dnn archictecture
-        "num-steps": int(1e6),# total number of steps to run the environment for
+        "num-steps": args.num_steps,# total number of steps to run the environment for
         "batch-size": 32,  # number of transitions to optimize at the same time
         "learning-starts": 10000,  # number of steps before learning starts
         "learning-freq": 1,  # number of iterations between every optimization step
@@ -51,8 +60,12 @@ if __name__ == '__main__':
     av = ActiveVision()
     
     assert "NoFrameskip" in hyper_params["env"], "Require environment with no frameskip"
-    env = gym.make(hyper_params["env"])
-    env.seed(hyper_params["seed"])
+    gym.register_envs(ale_py)
+    env = gym.make(hyper_params["env"], render_mode=None if args.no_video else "rgb_array")
+    if not args.no_video:
+        env = gym.wrappers.RecordVideo(
+            env, './video/', episode_trigger=lambda episode_id: episode_id % 50 == 0)
+    env.action_space.seed(hyper_params["seed"])
 
     env = NoopResetEnv(env, noop_max=30)
     env = MaxAndSkipEnv(env, skip=4)
@@ -63,8 +76,6 @@ if __name__ == '__main__':
     env = PyTorchFrame(env)
     env = ClipRewardEnv(env)
     env = FrameStack(env, 4)
-    env = gym.wrappers.Monitor(
-        env, './video/', video_callable=lambda episode_id: episode_id % 50 == 0, force=True)
     
 # init Replay buffer 
 
@@ -103,7 +114,7 @@ if __name__ == '__main__':
 
 # start environment
     
-    state = env.reset()
+    state, _ = env.reset(seed=hyper_params["seed"])
     print("main training loop") 
     
 # main training loop
@@ -123,15 +134,17 @@ if __name__ == '__main__':
         else:
             # Explore
             natural_action = env.action_space.sample()
-            visual_action =  random.sample(av.visual_actions,1)[0]
+            visual_action = random.randrange(len(av.visual_actions))
         
-        # pick visual action 
-        visual_action = 4
+        # optionally override the visual action with a fixed one
+        if args.visual_action is not None:
+            visual_action = args.visual_action
     
         # env simulate action; get new state/reward
         
         #next_state, reward, done, info = env.step(natural_action)
-        next_state, reward, done, info =  av.step(env, natural_action, visual_action)
+        next_state, reward, terminated, truncated, info = av.step(env, natural_action, visual_action)
+        done = terminated or truncated
         # update memory with new transition/experience
         agent.memory.add(state, natural_action, visual_action, reward, next_state, float(done))
         
@@ -144,7 +157,7 @@ if __name__ == '__main__':
         
         # reset env if terminal state
         if done:
-            state = env.reset()
+            state, _ = env.reset()
             episode_rewards.append(0.0)
 
         # online network optimize
