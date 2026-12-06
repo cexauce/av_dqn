@@ -9,6 +9,12 @@ So the agent has to learn where to look as well as how to play. Background and r
 
 The DQN part follows [Playing Atari with Deep Reinforcement Learning](https://arxiv.org/abs/1312.5602) and [Human-level control through deep reinforcement learning](https://web.stanford.edu/class/psych209/Readings/MnihEtAlHassibis15NatureControlDeepRL.pdf). The base code is inspired by [raillab/dqn](https://github.com/raillab/dqn).
 
+## Results
+### Visual actions
+![Visual actions: the focal window moves over the frame while the game plays](results/visual_actions.gif)
+
+*Left: the game, with the 50×50 focal window highlighted. Right: the masked 84×84 frame the network actually receives. In this illustration, the visual actions are random rather than learned. Regenerate it with `python results/visual_actions_gif.py`.*
+
 ## How it works
 
 ### Observation pipeline ([dqn/wrappers.py](dqn/wrappers.py))
