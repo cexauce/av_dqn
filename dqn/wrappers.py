@@ -140,55 +140,32 @@ class ClipRewardEnv(gym.RewardWrapper):
 
 class WarpFrame(gym.ObservationWrapper): 
     def __init__(self, env, activision ):
-        """Warp frames to 84x84 as done in the Nature paper and later work.
+        """Turn frames into the agent's observation: grayscale, then the active vision sensor
+        (84x84 masked frame or log-polar image around the focal point).
         Expects inputs to be of shape height x width x num_channels
         """
-        #print('INIT WarpFrame')
         gym.ObservationWrapper.__init__(self, env)
-        self.width = WIDTH #84
-        self.height = HEIGHT #84
-        self.observation_space = spaces.Box(low=0, high=255,
-                                            shape=(self.height, self.width, 1), dtype=np.uint8)
-                                         
         self.activision = activision
-        # # size of the partial observability mask  50*50px  
-        # self.a = 50
-        # self.b = 50
-        # # fpx and fpy the coordinates of the focal point : center of the observability mask 
-        
-        # # at the center of the frame for now
-        # self.fpx = self.width/2   
-        # self.fpy = self.height/2
-        # self.step_size = 4
+        self.observation_space = spaces.Box(low=0, high=255,
+                                            shape=activision.observation_shape, dtype=np.uint8)
         
     def observation(self, frame):
         frame = cv2.cvtColor(frame, cv2.COLOR_RGB2GRAY)
-        frame = cv2.resize(frame, (self.width, self.height), interpolation=cv2.INTER_AREA)
-        #print('OBS WarpFrame')
-        
-        # # create partial observability mask
-        # mask = np.zeros((self.width,self.height), dtype="uint8")
-
-        # preview = frame.copy() 
-        # print('focal point ', self.fpx)
-        # preview = cv2.rectangle(preview, (round(self.fpx-self.a/2),round(self.fpy-self.b/2)), (round(self.fpx+self.a/2),round(self.fpy+self.b/2)), 255, 1)
-
-        # cv2.imwrite("preview.png", preview)
-        
-        # # apply mask on observation frame
-        # cv2.rectangle(mask, (round(self.fpx-self.a/2),round(self.fpy-self.b/2)), (round(self.fpx+self.a/2),round(self.fpy+self.b/2)), 255, -1)
-        # masked_frame = cv2.bitwise_and(frame, frame, mask=mask)
-        # #return frame[:,:,None]
-        # cv2.imwrite("Masked_frame.png", masked_frame)
-        # cv2.imwrite("frame.png", frame)
-        
-        
         return self.activision.warp_frame(frame) 
       
  
 class ActiveVision: 
-    def __init__(self):
-        #print('INIT ActiveVision')
+    def __init__(self, vision="mask", logpolar_size=84, logpolar_radius=None):
+        """
+        Active vision sensor: a focal point moved by visual actions
+        :param vision: "mask" keeps only a 50x50 window of the 84x84 frame around the focal point,
+                       "logpolar" samples the full resolution frame with a log-polar sensor centered on it
+        :param logpolar_size: side of the log-polar image (angle bins x log-radius bins)
+        :param logpolar_radius: radius of the log-polar sensor in 84x84 frame pixels,
+                                by default the disk has the same area as the 50x50 window
+        """
+        assert vision in ("mask", "logpolar"), f"unknown vision {vision}"
+        self.vision = vision
         
         self.width = WIDTH #84
         self.height = HEIGHT #84
@@ -204,24 +181,53 @@ class ActiveVision:
         
         self.visual_actions = ['L', 'R', 'U', 'D', 'S'] 
         
+        self.logpolar_size = logpolar_size
+        self.logpolar_radius = logpolar_radius if logpolar_radius is not None else np.sqrt(self.a * self.b / np.pi)
+        
+    @property
+    def observation_shape(self):
+        if self.vision == "logpolar":
+            return (self.logpolar_size, self.logpolar_size, 1)
+        return (self.height, self.width, 1)
         
     def warp_frame(self, frame): 
-    # create partial observability mask
-        mask = np.zeros((self.width,self.height), dtype="uint8")
-
-        preview = frame.copy() 
-        preview = cv2.rectangle(preview, (round(self.fpx-self.a/2),round(self.fpy-self.b/2)), (round(self.fpx+self.a/2),round(self.fpy+self.b/2)), 255, 1)
-
-        #cv2.imwrite("preview.png", preview)
+        """
+        :param frame: grayscale frame, at any resolution
+        :return: the observation, of shape observation_shape
+        """
+        if self.vision == "logpolar":
+            return self.log_polar(frame)[:, :, None]
+        frame = cv2.resize(frame, (self.width, self.height), interpolation=cv2.INTER_AREA)
         
+        # create partial observability mask
+        mask = np.zeros((self.height, self.width), dtype="uint8")
         # apply mask on observation frame
         cv2.rectangle(mask, (round(self.fpx-self.a/2),round(self.fpy-self.b/2)), (round(self.fpx+self.a/2),round(self.fpy+self.b/2)), 255, -1)
         masked_frame = cv2.bitwise_and(frame, frame, mask=mask)
-        
-        #cv2.imwrite("Masked_frame.png", masked_frame)
-        #cv2.imwrite("frame.png", frame)
-        #print('ActiveVision WarpFrame')
         return masked_frame[:,:,None]
+        
+    def focal_point_in(self, frame):
+        """Focal point and sensor radius in the pixel coordinates of frame (focal point is kept in 84x84 coordinates)"""
+        h, w = frame.shape[:2]
+        sx, sy = w / self.width, h / self.height
+        return (self.fpx * sx, self.fpy * sy), self.logpolar_radius * np.sqrt(sx * sy)
+        
+    def log_polar(self, frame):
+        """
+        Log-polar image around the focal point: rows are angles, columns are log-radius,
+        so resolution is maximal at the focal point and decreases towards the periphery.
+        Sampling is done on the full resolution frame.
+        """
+        center, radius = self.focal_point_in(frame)
+        return cv2.warpPolar(frame, (self.logpolar_size, self.logpolar_size), center, radius,
+                             cv2.INTER_LINEAR + cv2.WARP_FILL_OUTLIERS + cv2.WARP_POLAR_LOG)
+        
+    def retina(self, frame):
+        """What the log-polar sensor perceives, mapped back onto frame (for visualisation)"""
+        h, w = frame.shape[:2]
+        center, radius = self.focal_point_in(frame)
+        return cv2.warpPolar(self.log_polar(frame), (w, h), center, radius,
+                             cv2.INTER_LINEAR + cv2.WARP_FILL_OUTLIERS + cv2.WARP_POLAR_LOG + cv2.WARP_INVERSE_MAP)
         
      # move the focal point
     def move_focal_point(self, direction):

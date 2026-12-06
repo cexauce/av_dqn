@@ -1,4 +1,5 @@
 from gymnasium import spaces
+import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
@@ -26,6 +27,9 @@ class ConvTorso(nn.Module):
             nn.Conv2d(in_channels=64, out_channels=64, kernel_size=3, stride=1),
             nn.ReLU()
         )
+        # number of features out of the torso, depends on the input resolution
+        with torch.no_grad():
+            self.n_features = self.forward(torch.zeros(1, *observation_space.shape)).shape[1]
    
     def forward(self, x):
         return self.conv(x).view(x.size()[0],-1)
@@ -34,16 +38,17 @@ class NaturalHead(nn.Module):
     
 
     def __init__(self,
-                 action_space: spaces.Discrete):
+                 action_space: spaces.Discrete, n_features: int):
         """
         Initialise the fully connected layers for the natural actions
         :param action_space: the action space of the environment
+        :param n_features: number of features out of the convolutional torso
         """
         super().__init__()
      
         # fully connected layer for natural actions  
         self.fc = nn.Sequential(
-            nn.Linear(in_features=64*7*7 , out_features=512),
+            nn.Linear(in_features=n_features , out_features=512),
             nn.ReLU(),
             nn.Linear(in_features=512, out_features=action_space.n)
         )
@@ -55,16 +60,17 @@ class NaturalHead(nn.Module):
 
 class VisionHead(nn.Module):
 
-    def __init__(self,n: 5):
+    def __init__(self, n: int, n_features: int):
         """
         Initialise the fully connected layers for the visual actions
         :param n: number of visual actions  of the environment
+        :param n_features: number of features out of the convolutional torso
         """
         super().__init__()
 
         # fully connected layer for natural actions  
         self.fc = nn.Sequential(
-            nn.Linear(in_features=64*7*7 , out_features=512),
+            nn.Linear(in_features=n_features , out_features=512),
             nn.ReLU(),
             nn.Linear(in_features=512, out_features=n)
         )
@@ -99,10 +105,10 @@ class ActiveDQN(nn.Module):
         # convolution layer
         self.conv = ConvTorso(observation_space)
         # fully connected layer for natural actions  
-        self.fcn = NaturalHead(action_space)
+        self.fcn = NaturalHead(action_space, self.conv.n_features)
         
         # fully connected layer for visual actions  
-        self.fcv = VisionHead(n_visual_actions)
+        self.fcv = VisionHead(n_visual_actions, self.conv.n_features)
         
         self._visual_forward = None
     # compute value 

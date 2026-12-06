@@ -21,6 +21,12 @@ if __name__ == '__main__':
                         help='Total number of environment steps')
     parser.add_argument('--visual-action', type=int, default=None, choices=range(5),
                         help='Force a fixed visual action (0=L 1=R 2=U 3=D 4=stand still) instead of the learned one')
+    parser.add_argument('--vision', type=str, default="mask", choices=["mask", "logpolar"],
+                        help='Active vision sensor: 50x50 window of the 84x84 frame, or log-polar sensor on the full frame')
+    parser.add_argument('--logpolar-size', type=int, default=84,
+                        help='Side of the log-polar image (angle bins x log-radius bins), at least 36')
+    parser.add_argument('--logpolar-radius', type=float, default=None,
+                        help='Radius of the log-polar sensor in 84x84 frame pixels (default: same area as the 50x50 window)')
     parser.add_argument('--no-video', action='store_true',
                         help='Disable recording a video every 50 episodes')
 
@@ -57,7 +63,7 @@ if __name__ == '__main__':
     
  # init game environment with gym
     
-    av = ActiveVision()
+    av = ActiveVision(args.vision, args.logpolar_size, args.logpolar_radius)
     
     assert "NoFrameskip" in hyper_params["env"], "Require environment with no frameskip"
     gym.register_envs(ale_py)

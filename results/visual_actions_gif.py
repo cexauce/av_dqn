@@ -1,8 +1,10 @@
 """
 Make a GIF illustrating visual actions: the focal window moves over the frame while the game plays.
 Left: full game frame, outside of the focal window dimmed. Right: what the agent actually sees.
-Run from the repository root: python results/visual_actions_gif.py
+With --vision logpolar, a middle panel shows what the log-polar sensor perceives mapped back on the screen.
+Run from the repository root: python results/visual_actions_gif.py [--vision logpolar]
 """
+import argparse
 import os
 import sys
 import random
@@ -22,45 +24,64 @@ HOLD = (3, 8)      # each visual action is held for a random number of steps in 
 ACTION_NAMES = {'L': 'LEFT', 'R': 'RIGHT', 'U': 'UP', 'D': 'DOWN', 'S': 'STAY'}
 
 
+def upscale(img, size):
+    img = cv2.resize(img, size, interpolation=cv2.INTER_NEAREST)
+    return cv2.cvtColor(img, cv2.COLOR_GRAY2RGB) if img.ndim == 2 else img
+
+
 def render_panels(rgb, av, visual_action):
     h, w, _ = rgb.shape
-    # focal window in 84x84 coordinates, mapped back to the original frame
-    sx, sy = w / WIDTH, h / HEIGHT
-    x0, x1 = round((av.fpx - av.a / 2) * sx), round((av.fpx + av.a / 2) * sx)
-    y0, y1 = round((av.fpy - av.b / 2) * sy), round((av.fpy + av.b / 2) * sy)
+    gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
 
-    # left panel: dimmed frame with the focal window at full brightness
+    # left panel: dimmed frame with the focal window (or log-polar disk) at full brightness
     full = (rgb * 0.3).astype(np.uint8)
-    full[y0:y1, x0:x1] = rgb[y0:y1, x0:x1]
-    full = cv2.resize(full, (w * SCALE, h * SCALE), interpolation=cv2.INTER_NEAREST)
-    cv2.rectangle(full, (x0 * SCALE, y0 * SCALE), (x1 * SCALE, y1 * SCALE), (255, 220, 0), 2)
+    if av.vision == "logpolar":
+        (cx, cy), radius = av.focal_point_in(rgb)
+        window = np.zeros((h, w), dtype=np.uint8)
+        cv2.circle(window, (round(cx), round(cy)), round(radius), 255, -1)
+        full[window > 0] = rgb[window > 0]
+        full = upscale(full, (w * SCALE, h * SCALE))
+        cv2.circle(full, (round(cx * SCALE), round(cy * SCALE)), round(radius * SCALE), (255, 220, 0), 2)
+    else:
+        # focal window in 84x84 coordinates, mapped back to the original frame
+        sx, sy = w / WIDTH, h / HEIGHT
+        x0, x1 = round((av.fpx - av.a / 2) * sx), round((av.fpx + av.a / 2) * sx)
+        y0, y1 = round((av.fpy - av.b / 2) * sy), round((av.fpy + av.b / 2) * sy)
+        full[y0:y1, x0:x1] = rgb[y0:y1, x0:x1]
+        full = upscale(full, (w * SCALE, h * SCALE))
+        cv2.rectangle(full, (x0 * SCALE, y0 * SCALE), (x1 * SCALE, y1 * SCALE), (255, 220, 0), 2)
+    panels = [(full, 'game frame + focal window' if av.vision == "mask" else 'game frame + log-polar sensor')]
 
-    # right panel: the agent's masked 84x84 grayscale observation
-    gray = cv2.resize(cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY), (WIDTH, HEIGHT), interpolation=cv2.INTER_AREA)
+    # middle panel (log-polar): what the sensor perceives, mapped back on the screen
+    if av.vision == "logpolar":
+        panels.append((upscale(av.retina(gray), (w * SCALE, h * SCALE)), 'perceived (retina)'))
+
+    # right panel: the agent's observation
     seen = av.warp_frame(gray)[:, :, 0]
-    seen = cv2.resize(seen, (h * SCALE, h * SCALE), interpolation=cv2.INTER_NEAREST)
-    seen = cv2.cvtColor(seen, cv2.COLOR_GRAY2RGB)
+    caption = f'agent view ({seen.shape[1]}x{seen.shape[0]})' if av.vision == "mask" else 'agent view (angle x log r)'
+    panels.append((upscale(seen, (h * SCALE, h * SCALE)), caption))
 
     gap = np.full((h * SCALE, 8, 3), 255, dtype=np.uint8)
-    canvas = np.concatenate([full, gap, seen], axis=1)
+    canvas = np.concatenate(sum([[p, gap] for p, _ in panels], [])[:-1], axis=1)
 
     # captions
-    header = np.full((28, canvas.shape[1], 3), 255, dtype=np.uint8)
+    header = np.full((44, canvas.shape[1], 3), 255, dtype=np.uint8)
     img = Image.fromarray(np.concatenate([header, canvas], axis=0))
     draw = ImageDraw.Draw(img)
-    draw.text((8, 8), 'game frame + focal window', fill=(0, 0, 0))
-    draw.text((w * SCALE + 16, 8), 'agent view (84x84)', fill=(0, 0, 0))
-    draw.text((w * SCALE + 200, 8), f'visual action: {ACTION_NAMES[av.visual_actions[visual_action]]}',
-              fill=(200, 0, 0))
+    x = 0
+    for panel, caption in panels:
+        draw.text((x + 8, 6), caption, fill=(0, 0, 0))
+        x += panel.shape[1] + gap.shape[1]
+    draw.text((8, 24), f'visual action: {ACTION_NAMES[av.visual_actions[visual_action]]}', fill=(200, 0, 0))
     return img
 
 
-def main(out_path='results/visual_actions.gif', seed=0):
+def main(out_path, vision, seed=0):
     random.seed(seed)
     gym.register_envs(ale_py)
     env = MaxAndSkipEnv(gym.make('PongNoFrameskip-v4'), skip=4)
     rgb, _ = env.reset(seed=seed)
-    av = ActiveVision()
+    av = ActiveVision(vision)
 
     frames = []
     visual_action, hold = 4, 0
@@ -84,4 +105,9 @@ def main(out_path='results/visual_actions.gif', seed=0):
 
 
 if __name__ == '__main__':
-    main()
+    parser = argparse.ArgumentParser(description='Visual actions GIF')
+    parser.add_argument('--vision', type=str, default="mask", choices=["mask", "logpolar"])
+    parser.add_argument('--out', type=str, default=None)
+    args = parser.parse_args()
+    default_out = 'results/visual_actions.gif' if args.vision == "mask" else 'results/logpolar_vision.gif'
+    main(args.out or default_out, args.vision)
