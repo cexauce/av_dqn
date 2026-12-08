@@ -25,7 +25,7 @@ Background and results are in the blog post: [Playing Atari games with deep rein
 
 ## Context
 
-This repository is the code for the master's thesis *Playing Atari Games with Deep Q-learning and Attention* (Colombe M'boungou, Halmstad University, 2022, supervised by Volker Krueger and Onur Dikmen).
+This repository is the code for the master's thesis *Playing Atari Games with Deep Q-learning and Attention* (Colombe Exaucé, Halmstad University).
 
 **Motivation.** A Pong frame is 210×160 RGB pixels, about 98 kB. A modern camera frame is roughly 300 times larger. Deep RL agents cope with large inputs by heavily downscaling them, but this loses detail. The question is how a DQN can handle a large input space without losing the information it needs.
 
